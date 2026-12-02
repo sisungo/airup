@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-airup-sdk = { path = "../../airup-sdk" }
+airup-sdk = { path = "../../airup-sdk", features = ["tokio-1"] }
 airupfx-signal = { path = "../airupfx-signal" }
 ciborium = "0.2"
 tokio = { workspace = true }
