@@ -5,7 +5,6 @@ use crate::{
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     future::Future,
-    io::Cursor,
     ops::{Deref, DerefMut},
     path::Path,
 };
@@ -15,28 +14,32 @@ use tokio::{
 };
 
 #[derive(Debug)]
-pub struct Connection(MessageProto<UnixStream>);
+pub struct Connection {
+    stream: MessageProto<UnixStream>,
+    buf: Vec<u8>,
+}
 impl Connection {
     /// Connects to the specified socket.
     pub async fn connect<P: AsRef<Path>>(path: P) -> std::io::Result<Self> {
-        Ok(Self(MessageProto::new(
-            UnixStream::connect(path).await?,
-            usize::MAX,
-        )))
+        let stream = MessageProto::new(UnixStream::connect(path).await?, usize::MAX);
+        Ok(Self {
+            stream,
+            buf: Vec::with_capacity(128),
+        })
     }
 
     /// Receives a datagram and deserializes it from CBOR to `T`.
     pub async fn recv<T: DeserializeOwned>(&mut self) -> Result<T, IpcError> {
-        let mut buf = Vec::new();
-        self.0.recv(&mut buf).await?;
-        Ok(ciborium::from_reader(&buf[..])?)
+        self.buf.clear();
+        self.stream.recv(&mut self.buf).await?;
+        Ok(ciborium::from_reader(&self.buf[..])?)
     }
 
     /// Receives a request from the underlying protocol.
     pub async fn recv_req(&mut self) -> Result<Request, IpcError> {
-        let mut buf = Vec::new();
-        self.0.recv(&mut buf).await?;
-        let req: Request = ciborium::from_reader(&buf[..]).unwrap_or_else(|err| {
+        self.buf.clear();
+        self.stream.recv(&mut self.buf).await?;
+        let req: Request = ciborium::from_reader(&self.buf[..]).unwrap_or_else(|err| {
             Request::new(
                 "debug.echo_raw",
                 Response::Err(ApiError::bad_request("InvalidCbor", err.to_string())),
@@ -47,26 +50,26 @@ impl Connection {
 
     /// Sends a datagram with CBOR-serialized given object.
     pub async fn send<T: Serialize>(&mut self, obj: &T) -> Result<(), IpcError> {
-        let mut buffer = Cursor::new(Vec::with_capacity(128));
-        ciborium::into_writer(obj, &mut buffer)?;
-        self.0.send(&buffer.into_inner()).await
+        self.buf.clear();
+        ciborium::into_writer(obj, &mut self.buf)?;
+        self.stream.send(&self.buf).await
     }
 
     /// Returns the underlying message protocol.
     pub fn into_inner(self) -> MessageProto<UnixStream> {
-        self.0
+        self.stream
     }
 }
 impl Deref for Connection {
     type Target = MessageProto<UnixStream>;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.stream
     }
 }
 impl DerefMut for Connection {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
+        &mut self.stream
     }
 }
 
@@ -81,7 +84,11 @@ impl Server {
 
     /// Accepts an connection.
     pub async fn accept(&self) -> std::io::Result<Connection> {
-        Ok(Connection(self.0.accept().await?.0.into()))
+        let stream = self.0.accept().await?.0.into();
+        Ok(Connection {
+            stream,
+            buf: Vec::with_capacity(128),
+        })
     }
 }
 

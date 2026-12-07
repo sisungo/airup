@@ -137,11 +137,12 @@ impl ExtensionHost {
             let reqs = Arc::clone(&reqs);
             tokio::spawn(async move {
                 let mut req_id = 1;
+                let mut buf = Vec::with_capacity(128);
                 while let Some((mut req, sender)) = self.gate.recv().await {
                     req.id = req_id;
                     reqs.lock().unwrap().insert(req_id, sender);
                     req_id += 1;
-                    let mut buf = Vec::with_capacity(128);
+                    buf.clear();
                     ciborium::into_writer(&req, &mut buf)
                         .expect("writing to `Vec<u8>` should never fail");
                     if tx.send(&buf).await.is_err() {
@@ -155,7 +156,7 @@ impl ExtensionHost {
         let mut handler = {
             let reqs = Arc::clone(&reqs);
             tokio::spawn(async move {
-                let mut buf = Vec::with_capacity(4096);
+                let mut buf = Vec::with_capacity(128);
                 loop {
                     if rx.recv(&mut buf).await.is_err() {
                         return;
